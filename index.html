@@ -1,0 +1,244 @@
+<!doctype html>
+<html lang="cs">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<title>Sovy</title>
+<style>
+  html, body { margin: 0; height: 100%; background: #10162b; font: 16px system-ui, sans-serif; }
+  body { display: flex; flex-direction: column; align-items: center; justify-content: center; gap: 8px; }
+  canvas { max-width: 100vw; max-height: calc(100vh - 60px); cursor: pointer; display: block; }
+  form { display: flex; gap: 6px; width: min(600px, calc(100vw - 32px)); }
+  input { flex: 1; padding: 10px 14px; border-radius: 20px; border: 2px solid #f5b81c; font: inherit; outline: none; }
+  button { padding: 10px 18px; border-radius: 20px; border: 0; background: #f5b81c; font: inherit; font-weight: 600; cursor: pointer; }
+  #join { position: fixed; inset: 0; background: #10162bcc; display: flex; flex-direction: column; align-items: center; justify-content: center; gap: 14px; width: auto; color: #fff; }
+  #join h1 { margin: 0; font-size: 28px; }
+  #join div { display: flex; gap: 6px; width: min(360px, calc(100vw - 32px)); }
+  #join[hidden] { display: none; }
+</style>
+</head>
+<body>
+<canvas id="c" width="1672" height="941"></canvas>
+<form id="chat">
+  <input id="msg" maxlength="80" placeholder="Napiš zprávu a stiskni Enter…" autocomplete="off">
+  <button>Poslat</button>
+</form>
+<form id="join">
+  <h1>Jak se tvoje sova jmenuje?</h1>
+  <div>
+    <input id="name" maxlength="16" required autofocus autocomplete="off" placeholder="Jméno">
+    <button>Hrát</button>
+  </div>
+</form>
+<script>
+const cv = document.getElementById('c'), ctx = cv.getContext('2d');
+const W = cv.width, H = cv.height;
+
+const img = src => Object.assign(new Image(), { src });
+const DIRS = ['down', 'down_left', 'left', 'up', 'right', 'down_right'];
+const owl = Object.fromEntries(DIRS.map(d => [d, img(`assets/owl/${d}.png`)]));
+
+const ROOMS = {
+  hall: {
+    img: img('assets/room.png'),
+    floor: [[500,941],[560,770],[640,640],[730,520],[830,420],[940,350],[1100,325],[1250,315],[1420,325],[1545,385],[1672,435],[1672,941]],
+    farY: 315, nearY: 941, owlFar: 95, owlNear: 190,
+    doors: [{ rect: [1434,226,50,120], at: [1458,355], to: 'lobby', spawn: [836,870], label: '▼ Lobby', labelAt: [1459,212] }],
+  },
+  lobby: {
+    img: img('assets/room2.png'),
+    floor: [[0,941],[0,560],[380,205],[480,125],[712,110],[712,212],[1015,218],[1140,190],[1268,122],[1400,242],[1540,392],[1672,520],[1672,941]],
+    farY: 110, nearY: 941, owlFar: 75, owlNear: 190,
+    doors: [{ rect: [560,895,552,46], at: [836,935], to: 'hall', spawn: [1440,420], label: '▼ Vencovského aula' }],
+  },
+};
+const SPEED = 260;
+
+function inFloor(r, x, y) {
+  const P = r.floor;
+  let inside = false;
+  for (let i = 0, j = P.length - 1; i < P.length; j = i++) {
+    const [xi, yi] = P[i], [xj, yj] = P[j];
+    if ((yi > y) !== (yj > y) && x < (xj - xi) * (y - yi) / (yj - yi) + xi) inside = !inside;
+  }
+  return inside;
+}
+function randomFloorPoint(r) {
+  for (;;) {
+    const x = Math.random() * W, y = r.farY + 40 + Math.random() * (H - r.farY - 60);
+    if (inFloor(r, x, y)) return [x, y];
+  }
+}
+const doorAt = (r, x, y) => r.doors.find(({ rect: [dx, dy, dw, dh] }) => x >= dx && x <= dx + dw && y >= dy && y <= dy + dh);
+
+const mkOwl = (name, room, x, y, npc = false) => ({ name, room, x, y, tx: x, ty: y, dir: 'down', say: '', sayUntil: 0, npc, next: 0 });
+const player = mkOwl('Ty', 'hall', 1150, 700);
+const NPCS = { hall: ['Hůhů', 'Pírko'], lobby: ['Soví', 'Kulíšek', 'Pípa'] };
+const PHRASES = ['Ahoj!', 'Hů hů!', 'Kdo jde na představení?', 'Pěkná mikina!', 'Nudím se…', 'Je tu někdo?', '🦉'];
+const owls = [player, ...Object.entries(NPCS).flatMap(([room, names]) =>
+  names.map(n => mkOwl(n, room, ...randomFloorPoint(ROOMS[room]), true)))];
+
+const SECTORS = ['right', 'down_right', 'down', 'down_left', 'left', 'up', 'up', 'up'];
+const dirFor = (dx, dy) => SECTORS[(Math.round(Math.atan2(dy, dx) / (Math.PI / 4)) + 8) % 8];
+
+function say(o, text) { o.say = text; o.sayUntil = performance.now() + 3000 + text.length * 80; }
+
+function update(o, dt, now) {
+  const dx = o.tx - o.x, dy = o.ty - o.y, dist = Math.hypot(dx, dy);
+  o.walking = dist > 2;
+  if (o.walking) {
+    const step = Math.min(dist, SPEED * dt * (o.npc ? 0.6 : 1));
+    o.x += dx / dist * step; o.y += dy / dist * step;
+    o.dir = dirFor(dx, dy);
+  } else if (o.door) {
+    const { to, spawn: [x, y] } = o.door;
+    Object.assign(o, { room: to, x, y, tx: x, ty: y, dir: 'down', door: null });
+    if (o === player) net?.send({ room: to, x, y });
+  } else if (o.npc && now > o.next) {
+    o.next = now + 2000 + Math.random() * 5000;
+    if (Math.random() < 0.7) [o.tx, o.ty] = randomFloorPoint(ROOMS[o.room]);
+    if (Math.random() < 0.25) say(o, PHRASES[Math.random() * PHRASES.length | 0]);
+  } else if (!o.npc) o.dir = o.dir === 'up' ? 'up' : 'down';
+}
+
+const sizeAt = (r, y) => r.owlFar + (r.owlNear - r.owlFar) * Math.max(0, (y - r.farY) / (r.nearY - r.farY));
+
+function drawOwl(o, now) {
+  const im = owl[o.dir], h = sizeAt(ROOMS[o.room], o.y) * im.height / 256, w = im.width * h / im.height;
+  const bob = o.walking ? Math.abs(Math.sin(now / 90)) * h * 0.05 : 0;
+  ctx.fillStyle = 'rgba(0,0,0,.25)';
+  ctx.beginPath(); ctx.ellipse(o.x, o.y, w * 0.32, h * 0.06, 0, 0, Math.PI * 2); ctx.fill();
+  ctx.drawImage(im, o.x - w / 2, o.y - h - bob, w, h);
+
+  ctx.font = `600 ${Math.round(h * 0.11)}px system-ui`; ctx.textAlign = 'center';
+  ctx.lineWidth = 4; ctx.strokeStyle = '#000a'; ctx.fillStyle = o === player ? '#ffd84a' : '#fff';
+  ctx.strokeText(o.name, o.x, o.y + h * 0.14); ctx.fillText(o.name, o.x, o.y + h * 0.14);
+  if (now < o.sayUntil) bubble(o.say, o.x, o.y - h - 14);
+}
+
+function bubble(text, x, y) {
+  ctx.font = '22px system-ui'; ctx.textAlign = 'center';
+  const lines = [], max = 260;
+  for (const word of text.split(' ')) {
+    const cur = lines.length ? lines[lines.length - 1] + ' ' + word : null;
+    if (cur && ctx.measureText(cur).width <= max) lines[lines.length - 1] = cur; else lines.push(word);
+  }
+  const lh = 26, bw = Math.min(max, Math.max(...lines.map(l => ctx.measureText(l).width))) + 28, bh = lines.length * lh + 16;
+  const bx = Math.min(Math.max(x - bw / 2, 4), W - bw - 4), by = y - bh - 12;
+  ctx.fillStyle = '#fff'; ctx.strokeStyle = '#222'; ctx.lineWidth = 3;
+  ctx.beginPath(); ctx.roundRect(bx, by, bw, bh, 14);
+  ctx.moveTo(x - 10, by + bh); ctx.lineTo(x, y); ctx.lineTo(x + 10, by + bh);
+  ctx.fill(); ctx.stroke();
+  ctx.fillRect(x - 8, by + bh - 3, 16, 5);
+  ctx.fillStyle = '#222';
+  lines.forEach((l, i) => ctx.fillText(l, bx + bw / 2, by + 8 + lh * (i + 0.8)));
+}
+
+let debug = false, last = performance.now();
+function frame(now) {
+  const dt = Math.min(0.05, (now - last) / 1000); last = now;
+  owls.forEach(o => update(o, dt, now));
+  const r = ROOMS[player.room];
+  ctx.drawImage(r.img, 0, 0, W, H);
+  if (debug) {
+    ctx.fillStyle = 'rgba(255,0,0,.25)'; ctx.beginPath();
+    r.floor.forEach(([x, y]) => ctx.lineTo(x, y)); ctx.fill();
+    ctx.strokeStyle = '#0f0'; ctx.lineWidth = 4;
+    r.doors.forEach(d => ctx.strokeRect(...d.rect));
+  }
+  ctx.font = '600 24px system-ui'; ctx.textAlign = 'center'; ctx.lineWidth = 4; ctx.strokeStyle = '#000a'; ctx.fillStyle = '#fff';
+  for (const { label, labelAt, rect: [x, y, w, h] } of r.doors) if (label) {
+    const [lx, ly] = labelAt || [x + w / 2, y + h / 2 + 8];
+    ctx.strokeText(label, lx, ly); ctx.fillText(label, lx, ly);
+  }
+  owls.filter(o => o.room === player.room).sort((a, b) => a.y - b.y)
+    .forEach(o => drawOwl(o, now));
+  ctx.font = '600 20px system-ui'; ctx.textAlign = 'left'; ctx.fillStyle = '#fff'; ctx.strokeStyle = '#000a'; ctx.lineWidth = 4;
+  const status = net ? `● Online: ${remotes.size + 1}` : '○ Offline';
+  ctx.strokeText(status, 16, 32); ctx.fillText(status, 16, 32);
+  requestAnimationFrame(frame);
+}
+
+cv.addEventListener('click', e => {
+  const x = e.offsetX * W / cv.clientWidth, y = e.offsetY * H / cv.clientHeight;
+  if (debug) console.log(`[${Math.round(x)},${Math.round(y)}]`);
+  const r = ROOMS[player.room], door = doorAt(r, x, y);
+  if (door) [player.tx, player.ty, player.door] = [...door.at, door];
+  else if (inFloor(r, x, y)) [player.tx, player.ty, player.door] = [x, y, null];
+  else return;
+  net?.send({ x: player.tx, y: player.ty });
+});
+const msg = document.getElementById('msg');
+document.getElementById('chat').addEventListener('submit', e => {
+  e.preventDefault();
+  const text = msg.value.trim().slice(0, 80);
+  if (text) { say(player, text); net?.send({ say: text, sayTs: Date.now() }); }
+  msg.value = '';
+});
+const join = document.getElementById('join'), nameInput = document.getElementById('name');
+try { nameInput.value = localStorage.getItem('owlName') || ''; } catch {}
+join.addEventListener('submit', e => {
+  e.preventDefault();
+  const name = nameInput.value.trim().slice(0, 16);
+  if (!name) return;
+  player.name = name;
+  try { localStorage.setItem('owlName', name); } catch {}
+  join.hidden = true;
+  connect(name);
+});
+
+const FIREBASE = {
+  apiKey: 'AIzaSyDeWxnloI15Ka8M1RLvHVXPqtYCnWj2_1M',
+  authDomain: 'clubsovak.firebaseapp.com',
+  databaseURL: 'https://clubsovak-default-rtdb.europe-west1.firebasedatabase.app',
+  projectId: 'clubsovak',
+  storageBucket: 'clubsovak.firebasestorage.app',
+  messagingSenderId: '322927278545',
+  appId: '1:322927278545:web:8e8ca3939b62781f09c8f0',
+};
+const SDK = 'https://www.gstatic.com/firebasejs/13.4.0/';
+const remotes = new Map();
+let net = null;
+
+async function connect(name) {
+  try {
+    const [{ initializeApp }, auth, db] = await Promise.all(
+      ['firebase-app.js', 'firebase-auth.js', 'firebase-database.js'].map(f => import(SDK + f)));
+    const app = initializeApp(FIREBASE), a = auth.getAuth(app);
+    await auth.setPersistence(a, auth.browserSessionPersistence);
+    const { user } = await auth.signInAnonymously(a);
+    const database = db.getDatabase(app), me = db.ref(database, `players/${user.uid}`);
+    await db.onDisconnect(me).remove();
+    await db.set(me, { name, room: player.room, x: player.tx, y: player.ty });
+    net = { send: data => db.update(me, data).catch(e => console.warn('Zápis selhal:', e)) };
+    db.onValue(db.ref(database, 'players'), snap => sync(snap.val() || {}, user.uid));
+  } catch (e) { console.warn('Multiplayer nedostupný, hraje se offline:', e); }
+}
+
+function sync(all, myUid) {
+  for (const [uid, p] of Object.entries(all)) {
+    if (uid === myUid || !ROOMS[p.room]) continue;
+    let o = remotes.get(uid);
+    if (!o) {
+      o = mkOwl(p.name, p.room, p.x, p.y);
+      o.sayTs = p.sayTs;
+      remotes.set(uid, o); owls.push(o);
+    }
+    if (o.room !== p.room) Object.assign(o, { room: p.room, x: p.x, y: p.y });
+    Object.assign(o, { name: p.name, tx: p.x, ty: p.y });
+    if (p.sayTs !== o.sayTs) { o.sayTs = p.sayTs; if (p.say) say(o, p.say); }
+  }
+  for (const [uid, o] of remotes) if (!(uid in all) || uid === myUid) {
+    remotes.delete(uid); owls.splice(owls.indexOf(o), 1);
+  }
+}
+addEventListener('keydown', e => {
+  if (!join.hidden || document.activeElement === msg) return;
+  if (e.key === 'd') debug = !debug;
+  if (e.key === 'Enter') msg.focus();
+});
+
+Promise.all([...Object.values(ROOMS).map(r => r.img), ...Object.values(owl)].map(i => i.decode())).then(() => requestAnimationFrame(frame));
+</script>
+</body>
+</html>
