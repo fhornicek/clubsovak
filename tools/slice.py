@@ -17,9 +17,10 @@ def save(im, name):
 OUT.mkdir(parents=True, exist_ok=True)
 sheet = Image.open(ROOT / "strany.png").convert("RGBA")
 w, h = sheet.width // 2, sheet.height // 2
-for i, name in enumerate(["down_right", "up", "left", "down_left"]):
+for i, name in enumerate(["down_right", "up_left", "left", "down_left"]):
     x, y = i % 2 * w, i // 2 * h
     save(sheet.crop((x, y, x + w, y + h)), name)
 save(ImageOps.mirror(sheet.crop((0, h, w, 2 * h))), "right")
+save(ImageOps.mirror(sheet.crop((w, 0, 2 * w, h))), "up_right")
 save(Image.open(ROOT / "dolu.png").convert("RGBA"), "down")
 print("hotovo:", sorted(p.name for p in OUT.iterdir()))

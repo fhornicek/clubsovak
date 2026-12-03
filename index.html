@@ -35,7 +35,7 @@ const cv = document.getElementById('c'), ctx = cv.getContext('2d');
 const W = cv.width, H = cv.height;
 
 const img = src => Object.assign(new Image(), { src });
-const DIRS = ['down', 'down_left', 'left', 'up', 'right', 'down_right'];
+const DIRS = ['down', 'down_left', 'left', 'up_left', 'up_right', 'right', 'down_right'];
 const owl = Object.fromEntries(DIRS.map(d => [d, img(`assets/owl/${d}.png`)]));
 
 const ROOMS = {
@@ -79,7 +79,10 @@ const owls = [player, ...Object.entries(NPCS).flatMap(([room, names]) =>
   names.map(n => mkOwl(n, room, ...randomFloorPoint(ROOMS[room]), true)))];
 
 const SECTORS = ['right', 'down_right', 'down', 'down_left', 'left', 'up', 'up', 'up'];
-const dirFor = (dx, dy) => SECTORS[(Math.round(Math.atan2(dy, dx) / (Math.PI / 4)) + 8) % 8];
+const dirFor = (dx, dy) => {
+  const d = SECTORS[(Math.round(Math.atan2(dy, dx) / (Math.PI / 4)) + 8) % 8];
+  return d === 'up' ? (dx < 0 ? 'up_left' : 'up_right') : d;
+};
 
 function say(o, text) { o.say = text; o.sayUntil = performance.now() + 3000 + text.length * 80; }
 
@@ -98,7 +101,8 @@ function update(o, dt, now) {
     o.next = now + 2000 + Math.random() * 5000;
     if (Math.random() < 0.7) [o.tx, o.ty] = randomFloorPoint(ROOMS[o.room]);
     if (Math.random() < 0.25) say(o, PHRASES[Math.random() * PHRASES.length | 0]);
-  } else if (!o.npc) o.dir = o.dir === 'up' ? 'up' : 'down';
+  } else if (o === player && mouse) o.dir = dirFor(mouse.x - o.x, mouse.y - (o.y - sizeAt(ROOMS[o.room], o.y) * 0.6));
+  else if (!o.npc) o.dir = o.dir.startsWith('up') ? o.dir : 'down';
 }
 
 const sizeAt = (r, y) => r.owlFar + (r.owlNear - r.owlFar) * Math.max(0, (y - r.farY) / (r.nearY - r.farY));
@@ -159,6 +163,9 @@ function frame(now) {
   requestAnimationFrame(frame);
 }
 
+let mouse = null;
+cv.addEventListener('mousemove', e => { mouse = { x: e.offsetX * W / cv.clientWidth, y: e.offsetY * H / cv.clientHeight }; });
+cv.addEventListener('mouseleave', () => { mouse = null; });
 cv.addEventListener('click', e => {
   const x = e.offsetX * W / cv.clientWidth, y = e.offsetY * H / cv.clientHeight;
   if (debug) console.log(`[${Math.round(x)},${Math.round(y)}]`);
