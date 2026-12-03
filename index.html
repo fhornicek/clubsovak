@@ -15,6 +15,10 @@
   #join h1 { margin: 0; font-size: 28px; }
   #join div { display: flex; gap: 6px; width: min(360px, calc(100vw - 32px)); }
   #join[hidden] { display: none; }
+  #preview { height: 140px; }
+  #join #colors { justify-content: center; flex-wrap: wrap; }
+  #colors input { appearance: none; flex: none; width: 36px; height: 36px; margin: 0; padding: 0; border: 3px solid #10162b; border-radius: 50%; cursor: pointer; }
+  #colors input:checked { border-color: #fff; }
 </style>
 </head>
 <body>
@@ -25,6 +29,8 @@
 </form>
 <form id="join">
   <h1>Jak se tvoje sova jmenuje?</h1>
+  <canvas id="preview" width="188" height="230"></canvas>
+  <div id="colors" role="radiogroup" aria-label="Barva mikiny"></div>
   <div>
     <input id="name" maxlength="16" required autofocus autocomplete="off" placeholder="Jméno">
     <button>Hrát</button>
@@ -37,6 +43,42 @@ const W = cv.width, H = cv.height;
 const img = src => Object.assign(new Image(), { src });
 const DIRS = ['down', 'down_left', 'left', 'up_left', 'up_right', 'right', 'down_right'];
 const owl = Object.fromEntries(DIRS.map(d => [d, img(`assets/owl/${d}.png`)]));
+const hoodie = Object.fromEntries(DIRS.map(d => [d, img(`assets/owl/${d}_hoodie.png`)])); // masks from tools/hoodie_masks.js
+
+function shiftHue(r, g, b, deg) { // HSV hue shift, keeps saturation and brightness
+  const M = Math.max(r, g, b), d = M - Math.min(r, g, b);
+  if (!d) return [r, g, b];
+  let h = M === r ? (g - b) / d : M === g ? (b - r) / d + 2 : (r - g) / d + 4;
+  h = ((h + deg / 60) % 6 + 6) % 6;
+  const f = k => M - d * Math.max(0, Math.min((k + h) % 6, 4 - (k + h) % 6, 1));
+  return [f(5), f(3), f(1)];
+}
+function tint(dir, hue) { // owl sprite with only the hoodie (mask) hue-shifted
+  const im = owl[dir], c = Object.assign(document.createElement('canvas'), { width: im.width, height: im.height });
+  const x = c.getContext('2d', { willReadFrequently: true });
+  let mask, px;
+  try { // getImageData throws on file:// (tainted canvas): owls then just keep the default hoodie
+    x.drawImage(hoodie[dir], 0, 0);
+    mask = x.getImageData(0, 0, c.width, c.height).data;
+    x.clearRect(0, 0, c.width, c.height); x.drawImage(im, 0, 0);
+    px = x.getImageData(0, 0, c.width, c.height);
+  } catch { return im; }
+  const d = px.data;
+  for (let i = 0; i < d.length; i += 4) if (mask[i + 3]) {
+    const k = mask[i + 3] / 255, rgb = shiftHue(d[i], d[i + 1], d[i + 2], hue);
+    for (let j = 0; j < 3; j++) d[i + j] += (rgb[j] - d[i + j]) * k;
+  }
+  x.putImageData(px, 0, 0);
+  return c;
+}
+const HOODIES = { žlutá: 0, oranžová: 345, červená: 320, růžová: 290, fialová: 240, modrá: 180, tyrkysová: 150, zelená: 80 };
+const tinted = new Map();
+const sprite = (dir, hue) => {
+  if (!hue) return owl[dir];
+  const key = dir + hue;
+  if (!tinted.has(key)) tinted.set(key, tint(dir, hue));
+  return tinted.get(key);
+};
 
 const ROOMS = {
   hall: {
@@ -71,7 +113,7 @@ function randomFloorPoint(r) {
 }
 const doorAt = (r, x, y) => r.doors.find(({ rect: [dx, dy, dw, dh] }) => x >= dx && x <= dx + dw && y >= dy && y <= dy + dh);
 
-const mkOwl = (name, room, x, y, npc = false) => ({ name, room, x, y, tx: x, ty: y, dir: 'down', say: '', sayUntil: 0, npc, next: 0 });
+const mkOwl = (name, room, x, y, npc = false) => ({ name, room, x, y, tx: x, ty: y, dir: 'down', say: '', sayUntil: 0, npc, next: 0, hue: npc ? Object.values(HOODIES)[Math.random() * 8 | 0] : 0 });
 const player = mkOwl('Ty', 'hall', 1150, 700);
 const NPCS = { hall: ['Hůhů', 'Pírko'], lobby: ['Soví', 'Kulíšek', 'Pípa'] };
 const PHRASES = ['Ahoj!', 'Hů hů!', 'Kdo jde na představení?', 'Pěkná mikina!', 'Nudím se…', 'Je tu někdo?', '🦉'];
@@ -108,7 +150,7 @@ function update(o, dt, now) {
 const sizeAt = (r, y) => r.owlFar + (r.owlNear - r.owlFar) * Math.max(0, (y - r.farY) / (r.nearY - r.farY));
 
 function drawOwl(o, now) {
-  const im = owl[o.dir], h = sizeAt(ROOMS[o.room], o.y) * im.height / 256, w = im.width * h / im.height;
+  const im = sprite(o.dir, o.hue), h = sizeAt(ROOMS[o.room], o.y) * im.height / 256, w = im.width * h / im.height;
   const bob = o.walking ? Math.abs(Math.sin(now / 90)) * h * 0.05 : 0;
   ctx.fillStyle = 'rgba(0,0,0,.25)';
   ctx.beginPath(); ctx.ellipse(o.x, o.y, w * 0.32, h * 0.06, 0, 0, Math.PI * 2); ctx.fill();
@@ -183,13 +225,23 @@ document.getElementById('chat').addEventListener('submit', e => {
   msg.value = '';
 });
 const join = document.getElementById('join'), nameInput = document.getElementById('name');
-try { nameInput.value = localStorage.getItem('owlName') || ''; } catch {}
+const colors = document.getElementById('colors'), preview = document.getElementById('preview'), pctx = preview.getContext('2d');
+for (const [label, hue] of Object.entries(HOODIES)) colors.append(Object.assign(document.createElement('input'), {
+  type: 'radio', name: 'hue', value: hue, ariaLabel: label, title: label,
+  style: `background: rgb(${shiftHue(255, 190, 18, hue)})`, // base hoodie yellow, shifted like the sprite
+}));
+const pickedHue = () => +colors.querySelector(':checked').value;
+const showHue = () => { pctx.clearRect(0, 0, preview.width, preview.height); pctx.drawImage(sprite('down', pickedHue()), 0, 0); };
+colors.addEventListener('change', showHue);
+let savedHue = '0';
+try { nameInput.value = localStorage.getItem('owlName') || ''; savedHue = localStorage.getItem('owlHue') || '0'; } catch {}
+(colors.querySelector(`[value="${savedHue}"]`) || colors.firstChild).checked = true;
 join.addEventListener('submit', e => {
   e.preventDefault();
   const name = nameInput.value.trim().slice(0, 16);
   if (!name) return;
-  player.name = name;
-  try { localStorage.setItem('owlName', name); } catch {}
+  player.name = name; player.hue = pickedHue();
+  try { localStorage.setItem('owlName', name); localStorage.setItem('owlHue', player.hue); } catch {}
   join.hidden = true;
   connect(name);
 });
@@ -216,7 +268,7 @@ async function connect(name) {
     const { user } = await auth.signInAnonymously(a);
     const database = db.getDatabase(app), me = db.ref(database, `players/${user.uid}`);
     await db.onDisconnect(me).remove();
-    await db.set(me, { name, room: player.room, x: player.tx, y: player.ty });
+    await db.set(me, { name, hue: player.hue, room: player.room, x: player.tx, y: player.ty });
     net = { send: data => db.update(me, data).catch(e => console.warn('Zápis selhal:', e)) };
     db.onValue(db.ref(database, 'players'), snap => sync(snap.val() || {}, user.uid));
   } catch (e) { console.warn('Multiplayer nedostupný, hraje se offline:', e); }
@@ -232,7 +284,7 @@ function sync(all, myUid) {
       remotes.set(uid, o); owls.push(o);
     }
     if (o.room !== p.room) Object.assign(o, { room: p.room, x: p.x, y: p.y });
-    Object.assign(o, { name: p.name, tx: p.x, ty: p.y });
+    Object.assign(o, { name: p.name, hue: p.hue || 0, tx: p.x, ty: p.y });
     if (p.sayTs !== o.sayTs) { o.sayTs = p.sayTs; if (p.say) say(o, p.say); }
   }
   for (const [uid, o] of remotes) if (!(uid in all) || uid === myUid) {
@@ -245,7 +297,8 @@ addEventListener('keydown', e => {
   if (e.key === 'Enter') msg.focus();
 });
 
-Promise.all([...Object.values(ROOMS).map(r => r.img), ...Object.values(owl)].map(i => i.decode())).then(() => requestAnimationFrame(frame));
+Promise.all([...Object.values(ROOMS).map(r => r.img), ...Object.values(owl), ...Object.values(hoodie)].map(i => i.decode()))
+  .then(() => { showHue(); requestAnimationFrame(frame); });
 </script>
 </body>
 </html>

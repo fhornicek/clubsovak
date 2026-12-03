@@ -11,6 +11,7 @@
         "y": { ".validate": "newData.isNumber() && newData.val() >= 0 && newData.val() <= 941" },
         "say": { ".validate": "newData.isString() && newData.val().length <= 80" },
         "sayTs": { ".validate": "newData.isNumber()" },
+        "hue": { ".validate": "newData.isNumber() && newData.val() >= 0 && newData.val() < 360" },
         "$other": { ".validate": false }
       }
     }
