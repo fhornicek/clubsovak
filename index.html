@@ -85,13 +85,30 @@ const ROOMS = {
     img: img('assets/room.png'),
     floor: [[500,941],[560,770],[640,640],[730,520],[830,420],[940,350],[1100,325],[1250,315],[1420,325],[1545,385],[1672,435],[1672,941]],
     farY: 315, nearY: 941, owlFar: 95, owlNear: 190,
-    doors: [{ rect: [1434,226,50,120], at: [1458,355], to: 'lobby', spawn: [836,870], label: '▼ Lobby', labelAt: [1459,212] }],
+    doors: [{ rect: [1434,226,50,120], at: [1458,355], to: 'rb', spawn: [840,520], label: '▶ RB', labelAt: [1459,212] }],
   },
-  lobby: {
+  rb: {
+    img: img('assets/room4.png'),
+    // ponytail: stairwell + café behind the railing are cut out of the floor; pillars are walkable
+    floor: [[0,941],[0,560],[250,495],[660,322],[775,300],[1000,305],[990,335],[940,385],[885,490],[880,600],[920,690],[1000,755],[1110,795],[1230,800],[1340,765],[1420,700],[1460,600],[1462,500],[1445,430],[1520,430],[1672,800],[1672,941]],
+    farY: 300, nearY: 941, owlFar: 85, owlNear: 190,
+    doors: [
+      { rect: [0,690,200,160], at: [90,775], to: 'atriumrb', spawn: [836,870], label: '◀ Atrium RB', labelAt: [110,775] },
+      { rect: [880,390,580,410], at: [845,520], to: 'hall', spawn: [1440,420], label: '▼ Vencovského aula', labelAt: [1170,560] },
+    ],
+    // pillar outlines redrawn over owls standing behind them (base = lowest y)
+    pillars: [
+      [[505,0],[565,0],[572,90],[607,645],[580,655],[555,648],[506,90]],
+      [[906,60],[950,60],[944,90],[943,430],[911,430],[910,90]],
+      [[1575,110],[1625,110],[1595,560],[1572,568],[1550,560]],
+    ],
+  },
+  atriumrb: {
     img: img('assets/room2.png'),
     floor: [[0,941],[0,560],[380,205],[480,125],[712,110],[712,212],[1015,218],[1140,190],[1268,122],[1400,242],[1540,392],[1672,520],[1672,941]],
     farY: 110, nearY: 941, owlFar: 75, owlNear: 190,
-    doors: [{ rect: [560,895,552,46], at: [836,935], to: 'hall', spawn: [1440,420], label: '▼ Vencovského aula' }],
+    doors: [{ rect: [560,895,552,46], at: [836,935], to: 'rb', spawn: [190,780], label: '▼ RB' }],
+    bench: { rect: [10,600,155,150], seats: [[55,695], [120,635]] }, // two players sitting here play piškvorky
   },
 };
 const SPEED = 260;
@@ -111,11 +128,12 @@ function randomFloorPoint(r) {
     if (inFloor(r, x, y)) return [x, y];
   }
 }
-const doorAt = (r, x, y) => r.doors.find(({ rect: [dx, dy, dw, dh] }) => x >= dx && x <= dx + dw && y >= dy && y <= dy + dh);
+const inRect = ([rx, ry, rw, rh], x, y) => x >= rx && x <= rx + rw && y >= ry && y <= ry + rh;
+const doorAt = (r, x, y) => r.doors.find(d => inRect(d.rect, x, y));
 
 const mkOwl = (name, room, x, y, npc = false) => ({ name, room, x, y, tx: x, ty: y, dir: 'down', say: '', sayUntil: 0, npc, next: 0, hue: npc ? Object.values(HOODIES)[Math.random() * 8 | 0] : 0 });
 const player = mkOwl('Ty', 'hall', 1150, 700);
-const NPCS = { hall: ['Hůhů', 'Pírko'], lobby: ['Soví', 'Kulíšek', 'Pípa'] };
+const NPCS = { hall: ['Hůhů', 'Pírko'], atriumrb: ['Soví', 'Kulíšek', 'Pípa'] };
 const PHRASES = ['Ahoj!', 'Hů hů!', 'Kdo jde na představení?', 'Pěkná mikina!', 'Nudím se…', 'Je tu někdo?', '🦉'];
 const owls = [player, ...Object.entries(NPCS).flatMap(([room, names]) =>
   names.map(n => mkOwl(n, room, ...randomFloorPoint(ROOMS[room]), true)))];
@@ -135,6 +153,9 @@ function update(o, dt, now) {
     const step = Math.min(dist, SPEED * dt * (o.npc ? 0.6 : 1));
     o.x += dx / dist * step; o.y += dy / dist * step;
     o.dir = dirFor(dx, dy);
+  } else if (o === player && o.sitTo != null) {
+    if (!seatTaken(o.sitTo)) { o.seat = o.sitTo; net?.send({ seat: o.seat }); net?.setBoard(EMPTY); }
+    o.sitTo = null;
   } else if (o.door) {
     const { to, spawn: [x, y] } = o.door;
     Object.assign(o, { room: to, x, y, tx: x, ty: y, dir: 'down', door: null });
@@ -197,12 +218,63 @@ function frame(now) {
     const [lx, ly] = labelAt || [x + w / 2, y + h / 2 + 8];
     ctx.strokeText(label, lx, ly); ctx.fillText(label, lx, ly);
   }
-  owls.filter(o => o.room === player.room).sort((a, b) => a.y - b.y)
-    .forEach(o => drawOwl(o, now));
+  const pillar = P => () => {
+    ctx.save(); ctx.beginPath(); P.forEach(([x, y]) => ctx.lineTo(x, y)); ctx.clip();
+    ctx.drawImage(r.img, 0, 0, W, H); ctx.restore();
+  };
+  [...owls.filter(o => o.room === player.room).map(o => [o.y, () => drawOwl(o, now)]),
+   ...(r.pillars || []).map(P => [Math.max(...P.map(p => p[1])), pillar(P)])]
+    .sort((a, b) => a[0] - b[0]).forEach(([, draw]) => draw());
   ctx.font = '600 20px system-ui'; ctx.textAlign = 'left'; ctx.fillStyle = '#fff'; ctx.strokeStyle = '#000a'; ctx.lineWidth = 4;
+  if (player.seat != null) drawGame();
   const status = net ? `● Online: ${remotes.size + 1}` : '○ Offline';
   ctx.strokeText(status, 16, 32); ctx.fillText(status, 16, 32);
   requestAnimationFrame(frame);
+}
+
+// --- piškvorky na lavičce: seat 0 = X, seat 1 = O, board is 9 chars of '.xo' in games/bench/board
+// ponytail: two players racing for the same free seat can both sit on it; claim seats with a transaction if that bites
+const EMPTY = '.........';
+const LINES = [[0,1,2],[3,4,5],[6,7,8],[0,3,6],[1,4,7],[2,5,8],[0,4,8],[2,4,6]];
+const winner = b => LINES.map(([a, c, d]) => b[a] !== '.' && b[a] === b[c] && b[a] === b[d] ? b[a] : null).find(Boolean)
+  || (b.includes('.') ? null : 'draw');
+const turnOf = b => b.split('x').length === b.split('o').length ? 'x' : 'o';
+let board = EMPTY;
+const myMark = () => 'xo'[player.seat];
+const seatTaken = i => owls.some(o => o !== player && o.room === player.room && o.seat === i);
+const opponent = () => owls.find(o => o !== player && o.room === player.room && o.seat === 1 - player.seat);
+const leaveSeat = () => { if (player.seat != null) { player.seat = null; net?.send({ seat: null }); } };
+const CELL = 110, BX = W - CELL * 3 - 70, BY = 150, PANEL = [BX - 25, BY - 80, CELL * 3 + 50, CELL * 3 + 130];
+
+function clickCell(x, y) {
+  const c = Math.floor((x - BX) / CELL), r = Math.floor((y - BY) / CELL);
+  if (winner(board)) net?.setBoard(EMPTY);
+  else if (c >= 0 && c < 3 && r >= 0 && r < 3) net?.move(r * 3 + c);
+}
+
+function drawGame() {
+  const opp = opponent(), me = myMark(), w = winner(board);
+  ctx.textAlign = 'center'; ctx.lineWidth = 4; ctx.strokeStyle = '#000a'; ctx.fillStyle = '#fff'; ctx.font = '600 24px system-ui';
+  if (!opp) { ctx.strokeText('Čekám na soupeře…', 110, 560); ctx.fillText('Čekám na soupeře…', 110, 560); return; }
+  ctx.fillStyle = '#fffe'; ctx.beginPath(); ctx.roundRect(...PANEL, 20); ctx.fill();
+  ctx.fillStyle = '#222'; ctx.font = '600 26px system-ui';
+  const status = w === 'draw' ? 'Remíza!' : w ? (w === me ? 'Vyhrál jsi! 🎉' : `Vyhrál ${opp.name}`)
+    : turnOf(board) === me ? `Tvůj tah (${me.toUpperCase()})` : `Hraje ${opp.name}…`;
+  ctx.fillText(status, BX + CELL * 1.5, BY - 30);
+  if (w) { ctx.font = '18px system-ui'; ctx.fillText('Klikni pro novou hru', BX + CELL * 1.5, BY + CELL * 3 + 35); }
+  ctx.strokeStyle = '#222'; ctx.lineWidth = 4; ctx.beginPath();
+  for (let k = 1; k < 3; k++) {
+    ctx.moveTo(BX + k * CELL, BY); ctx.lineTo(BX + k * CELL, BY + CELL * 3);
+    ctx.moveTo(BX, BY + k * CELL); ctx.lineTo(BX + CELL * 3, BY + k * CELL);
+  }
+  ctx.stroke(); ctx.lineWidth = 10;
+  [...board].forEach((m, i) => {
+    const cx = BX + (i % 3 + 0.5) * CELL, cy = BY + ((i / 3 | 0) + 0.5) * CELL, s = CELL * 0.3;
+    ctx.beginPath();
+    if (m === 'x') { ctx.strokeStyle = '#e04848'; ctx.moveTo(cx - s, cy - s); ctx.lineTo(cx + s, cy + s); ctx.moveTo(cx + s, cy - s); ctx.lineTo(cx - s, cy + s); }
+    if (m === 'o') { ctx.strokeStyle = '#3070e0'; ctx.arc(cx, cy, s, 0, Math.PI * 2); }
+    ctx.stroke();
+  });
 }
 
 let mouse = null;
@@ -212,7 +284,13 @@ cv.addEventListener('click', e => {
   const x = e.offsetX * W / cv.clientWidth, y = e.offsetY * H / cv.clientHeight;
   if (debug) console.log(`[${Math.round(x)},${Math.round(y)}]`);
   const r = ROOMS[player.room], door = doorAt(r, x, y);
-  if (door) [player.tx, player.ty, player.door] = [...door.at, door];
+  if (player.seat != null && opponent() && inRect(PANEL, x, y)) return clickCell(x, y);
+  leaveSeat(); player.sitTo = null;
+  if (r.bench && inRect(r.bench.rect, x, y)) {
+    const i = [0, 1].find(i => !seatTaken(i));
+    if (i == null) return;
+    [player.tx, player.ty, player.door, player.sitTo] = [...r.bench.seats[i], null, i];
+  } else if (door) [player.tx, player.ty, player.door] = [...door.at, door];
   else if (inFloor(r, x, y)) [player.tx, player.ty, player.door] = [x, y, null];
   else return;
   net?.send({ x: player.tx, y: player.ty });
@@ -271,6 +349,14 @@ async function connect(name) {
     await db.set(me, { name, hue: player.hue, room: player.room, x: player.tx, y: player.ty });
     net = { send: data => db.update(me, data).catch(e => console.warn('Zápis selhal:', e)) };
     db.onValue(db.ref(database, 'players'), snap => sync(snap.val() || {}, user.uid));
+    const boardRef = db.ref(database, 'games/bench/board');
+    db.onValue(boardRef, snap => { board = snap.val() || EMPTY; });
+    net.setBoard = b => db.set(boardRef, b).catch(e => console.warn('Zápis selhal:', e));
+    net.move = i => db.runTransaction(boardRef, b => {
+      b ||= EMPTY;
+      if (b[i] !== '.' || winner(b) || turnOf(b) !== myMark()) return; // not my turn: abort
+      return b.slice(0, i) + myMark() + b.slice(i + 1);
+    }).catch(e => console.warn('Tah selhal:', e));
   } catch (e) { console.warn('Multiplayer nedostupný, hraje se offline:', e); }
 }
 
@@ -284,7 +370,7 @@ function sync(all, myUid) {
       remotes.set(uid, o); owls.push(o);
     }
     if (o.room !== p.room) Object.assign(o, { room: p.room, x: p.x, y: p.y });
-    Object.assign(o, { name: p.name, hue: p.hue || 0, tx: p.x, ty: p.y });
+    Object.assign(o, { name: p.name, hue: p.hue || 0, tx: p.x, ty: p.y, seat: p.seat });
     if (p.sayTs !== o.sayTs) { o.sayTs = p.sayTs; if (p.say) say(o, p.say); }
   }
   for (const [uid, o] of remotes) if (!(uid in all) || uid === myUid) {

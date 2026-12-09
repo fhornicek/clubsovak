@@ -5,14 +5,42 @@
       "$uid": {
         ".write": "auth != null && auth.uid === $uid",
         ".validate": "newData.hasChildren(['name', 'room', 'x', 'y'])",
-        "name": { ".validate": "newData.isString() && newData.val().length > 0 && newData.val().length <= 16" },
-        "room": { ".validate": "newData.isString() && newData.val().matches(/^[a-z0-9]{1,20}$/)" },
-        "x": { ".validate": "newData.isNumber() && newData.val() >= 0 && newData.val() <= 1672" },
-        "y": { ".validate": "newData.isNumber() && newData.val() >= 0 && newData.val() <= 941" },
-        "say": { ".validate": "newData.isString() && newData.val().length <= 80" },
-        "sayTs": { ".validate": "newData.isNumber()" },
-        "hue": { ".validate": "newData.isNumber() && newData.val() >= 0 && newData.val() < 360" },
-        "$other": { ".validate": false }
+        "name": {
+          ".validate": "newData.isString() && newData.val().length > 0 && newData.val().length <= 16"
+        },
+        "room": {
+          ".validate": "newData.isString() && newData.val().matches(/^[a-z0-9]{1,20}$/)"
+        },
+        "x": {
+          ".validate": "newData.isNumber() && newData.val() >= 0 && newData.val() <= 1672"
+        },
+        "y": {
+          ".validate": "newData.isNumber() && newData.val() >= 0 && newData.val() <= 941"
+        },
+        "say": {
+          ".validate": "newData.isString() && newData.val().length <= 80"
+        },
+        "sayTs": {
+          ".validate": "newData.isNumber()"
+        },
+        "hue": {
+          ".validate": "newData.isNumber() && newData.val() >= 0 && newData.val() < 360"
+        },
+        "seat": {
+          ".validate": "newData.isNumber() && (newData.val() === 0 || newData.val() === 1)"
+        },
+        "$other": {
+          ".validate": false
+        }
+      }
+    },
+    "games": {
+      "bench": {
+        "board": {
+          ".read": "auth != null",
+          ".write": "auth != null",
+          ".validate": "newData.isString() && newData.val().matches(/^[.xo]{9}$/)"
+        }
       }
     }
   }
