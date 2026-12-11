@@ -15,8 +15,11 @@
   #join h1 { margin: 0; font-size: 28px; }
   #join div { display: flex; gap: 6px; width: min(360px, calc(100vw - 32px)); }
   #join[hidden] { display: none; }
-  #preview { height: 140px; }
-  #join #colors { justify-content: center; flex-wrap: wrap; }
+  #preview { height: 180px; }
+  #join #colors, #join #hats { justify-content: center; flex-wrap: wrap; }
+  #hats label { padding: 6px 12px; border: 2px solid #fff4; border-radius: 16px; cursor: pointer; }
+  #hats label:has(:checked) { border-color: #fff; }
+  #hats input { display: none; }
   #colors input { appearance: none; flex: none; width: 36px; height: 36px; margin: 0; padding: 0; border: 3px solid #10162b; border-radius: 50%; cursor: pointer; }
   #colors input:checked { border-color: #fff; }
 </style>
@@ -29,8 +32,9 @@
 </form>
 <form id="join">
   <h1>Jak se tvoje sova jmenuje?</h1>
-  <canvas id="preview" width="188" height="230"></canvas>
+  <canvas id="preview" width="316" height="294"></canvas><!-- down sprite 188x230 + WEAR_PAD on left/right/top -->
   <div id="colors" role="radiogroup" aria-label="Barva mikiny"></div>
+  <div id="hats" role="radiogroup" aria-label="Čepice"></div>
   <div>
     <input id="name" maxlength="16" required autofocus autocomplete="off" placeholder="Jméno">
     <button>Hrát</button>
@@ -44,6 +48,10 @@ const img = src => Object.assign(new Image(), { src });
 const DIRS = ['down', 'down_left', 'left', 'up_left', 'up_right', 'right', 'down_right'];
 const owl = Object.fromEntries(DIRS.map(d => [d, img(`assets/owl/${d}.png`)]));
 const hoodie = Object.fromEntries(DIRS.map(d => [d, img(`assets/owl/${d}_hoodie.png`)])); // masks from tools/hoodie_masks.js
+// hat layers from tools/wear.py: sprite canvas grown by WEAR_PAD on left/right/top
+const WEAR_PAD = 64;
+const HATS = { 'Bez čepice': '', 'Kšiltovka': 'cap' };
+const hats = Object.fromEntries(Object.values(HATS).filter(Boolean).map(h => [h, Object.fromEntries(DIRS.map(d => [d, img(`assets/owl/${d}_${h}.png`)]))]));
 
 function shiftHue(r, g, b, deg) { // HSV hue shift, keeps saturation and brightness
   const M = Math.max(r, g, b), d = M - Math.min(r, g, b);
@@ -131,7 +139,8 @@ function randomFloorPoint(r) {
 const inRect = ([rx, ry, rw, rh], x, y) => x >= rx && x <= rx + rw && y >= ry && y <= ry + rh;
 const doorAt = (r, x, y) => r.doors.find(d => inRect(d.rect, x, y));
 
-const mkOwl = (name, room, x, y, npc = false) => ({ name, room, x, y, tx: x, ty: y, dir: 'down', say: '', sayUntil: 0, npc, next: 0, hue: npc ? Object.values(HOODIES)[Math.random() * 8 | 0] : 0 });
+const mkOwl = (name, room, x, y, npc = false) => ({ name, room, x, y, tx: x, ty: y, dir: 'down', say: '', sayUntil: 0, npc, next: 0, hue: npc ? Object.values(HOODIES)[Math.random() * 8 | 0] : 0,
+  hat: npc ? Object.values(HATS)[Math.random() * Object.keys(HATS).length | 0] : '' });
 const player = mkOwl('Ty', 'hall', 1150, 700);
 const NPCS = { hall: ['Hůhů', 'Pírko'], atriumrb: ['Soví', 'Kulíšek', 'Pípa'] };
 const PHRASES = ['Ahoj!', 'Hů hů!', 'Kdo jde na představení?', 'Pěkná mikina!', 'Nudím se…', 'Je tu někdo?', '🦉'];
@@ -176,11 +185,13 @@ function drawOwl(o, now) {
   ctx.fillStyle = 'rgba(0,0,0,.25)';
   ctx.beginPath(); ctx.ellipse(o.x, o.y, w * 0.32, h * 0.06, 0, 0, Math.PI * 2); ctx.fill();
   ctx.drawImage(im, o.x - w / 2, o.y - h - bob, w, h);
+  const k = h / im.height, hat = hats[o.hat]?.[o.dir];
+  if (hat) ctx.drawImage(hat, o.x - w / 2 - WEAR_PAD * k, o.y - h - bob - WEAR_PAD * k, hat.width * k, hat.height * k);
 
   ctx.font = `600 ${Math.round(h * 0.11)}px system-ui`; ctx.textAlign = 'center';
   ctx.lineWidth = 4; ctx.strokeStyle = '#000a'; ctx.fillStyle = o === player ? '#ffd84a' : '#fff';
   ctx.strokeText(o.name, o.x, o.y + h * 0.14); ctx.fillText(o.name, o.x, o.y + h * 0.14);
-  if (now < o.sayUntil) bubble(o.say, o.x, o.y - h - 14);
+  if (now < o.sayUntil) bubble(o.say, o.x, o.y - h - 14 - (hat ? 26 * k : 0)); // hats stick up ≤ 28 sprite px
 }
 
 function bubble(text, x, y) {
@@ -308,18 +319,34 @@ for (const [label, hue] of Object.entries(HOODIES)) colors.append(Object.assign(
   type: 'radio', name: 'hue', value: hue, ariaLabel: label, title: label,
   style: `background: rgb(${shiftHue(255, 190, 18, hue)})`, // base hoodie yellow, shifted like the sprite
 }));
+const hatPicker = document.getElementById('hats');
+for (const [label, hat] of Object.entries(HATS)) {
+  const l = document.createElement('label');
+  l.append(Object.assign(document.createElement('input'), { type: 'radio', name: 'hat', value: hat }), label);
+  hatPicker.append(l);
+}
 const pickedHue = () => +colors.querySelector(':checked').value;
-const showHue = () => { pctx.clearRect(0, 0, preview.width, preview.height); pctx.drawImage(sprite('down', pickedHue()), 0, 0); };
-colors.addEventListener('change', showHue);
-let savedHue = '0';
-try { nameInput.value = localStorage.getItem('owlName') || ''; savedHue = localStorage.getItem('owlHue') || '0'; } catch {}
+const pickedHat = () => hatPicker.querySelector(':checked').value;
+const showPreview = () => {
+  pctx.clearRect(0, 0, preview.width, preview.height);
+  pctx.drawImage(sprite('down', pickedHue()), WEAR_PAD, WEAR_PAD);
+  if (pickedHat()) pctx.drawImage(hats[pickedHat()].down, 0, 0);
+};
+colors.addEventListener('change', showPreview);
+hatPicker.addEventListener('change', showPreview);
+let savedHue = '0', savedHat = '';
+try {
+  nameInput.value = localStorage.getItem('owlName') || '';
+  savedHue = localStorage.getItem('owlHue') || '0'; savedHat = localStorage.getItem('owlHat') || '';
+} catch {}
 (colors.querySelector(`[value="${savedHue}"]`) || colors.firstChild).checked = true;
+(hatPicker.querySelector(`[value="${savedHat}"]`) || hatPicker.querySelector('input')).checked = true;
 join.addEventListener('submit', e => {
   e.preventDefault();
   const name = nameInput.value.trim().slice(0, 16);
   if (!name) return;
-  player.name = name; player.hue = pickedHue();
-  try { localStorage.setItem('owlName', name); localStorage.setItem('owlHue', player.hue); } catch {}
+  player.name = name; player.hue = pickedHue(); player.hat = pickedHat();
+  try { localStorage.setItem('owlName', name); localStorage.setItem('owlHue', player.hue); localStorage.setItem('owlHat', player.hat); } catch {}
   join.hidden = true;
   connect(name);
 });
@@ -346,7 +373,7 @@ async function connect(name) {
     const { user } = await auth.signInAnonymously(a);
     const database = db.getDatabase(app), me = db.ref(database, `players/${user.uid}`);
     await db.onDisconnect(me).remove();
-    await db.set(me, { name, hue: player.hue, room: player.room, x: player.tx, y: player.ty });
+    await db.set(me, { name, hue: player.hue, hat: player.hat, room: player.room, x: player.tx, y: player.ty });
     net = { send: data => db.update(me, data).catch(e => console.warn('Zápis selhal:', e)) };
     db.onValue(db.ref(database, 'players'), snap => sync(snap.val() || {}, user.uid));
     const boardRef = db.ref(database, 'games/bench/board');
@@ -370,7 +397,7 @@ function sync(all, myUid) {
       remotes.set(uid, o); owls.push(o);
     }
     if (o.room !== p.room) Object.assign(o, { room: p.room, x: p.x, y: p.y });
-    Object.assign(o, { name: p.name, hue: p.hue || 0, tx: p.x, ty: p.y, seat: p.seat });
+    Object.assign(o, { name: p.name, hue: p.hue || 0, hat: p.hat || '', tx: p.x, ty: p.y, seat: p.seat });
     if (p.sayTs !== o.sayTs) { o.sayTs = p.sayTs; if (p.say) say(o, p.say); }
   }
   for (const [uid, o] of remotes) if (!(uid in all) || uid === myUid) {
@@ -383,8 +410,8 @@ addEventListener('keydown', e => {
   if (e.key === 'Enter') msg.focus();
 });
 
-Promise.all([...Object.values(ROOMS).map(r => r.img), ...Object.values(owl), ...Object.values(hoodie)].map(i => i.decode()))
-  .then(() => { showHue(); requestAnimationFrame(frame); });
+Promise.all([...Object.values(ROOMS).map(r => r.img), ...Object.values(owl), ...Object.values(hoodie), ...Object.values(hats).flatMap(Object.values)].map(i => i.decode()))
+  .then(() => { showPreview(); requestAnimationFrame(frame); });
 </script>
 </body>
 </html>

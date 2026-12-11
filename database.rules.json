@@ -26,6 +26,9 @@
         "hue": {
           ".validate": "newData.isNumber() && newData.val() >= 0 && newData.val() < 360"
         },
+        "hat": {
+          ".validate": "newData.isString() && newData.val().matches(/^[a-z0-9]{0,16}$/)"
+        },
         "seat": {
           ".validate": "newData.isNumber() && (newData.val() === 0 || newData.val() === 1)"
         },
